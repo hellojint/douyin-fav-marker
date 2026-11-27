@@ -1,0 +1,329 @@
+/* 抖音收藏整理助手 v2 —— 全部类名统一 dyfm- 前缀，避免与抖音自身样式冲突 */
+
+/* ============ 卡片角标 ============ */
+[data-dyfm-key] > .dyfm-badge {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  box-sizing: border-box;
+  z-index: 2147483000;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  background: rgba(0, 0, 0, 0.55);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  transition: transform 0.12s ease, background 0.12s ease;
+  user-select: none;
+  font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+
+[data-dyfm-key] > .dyfm-badge:hover {
+  transform: scale(1.18);
+}
+
+[data-dyfm-key] > .dyfm-badge::after {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  color: #fff;
+  content: "";
+}
+
+/* 已分类：绿底对勾 */
+[data-dyfm-key][data-dyfm-state="classified"] > .dyfm-badge {
+  background: #16a34a;
+  border-color: #fff;
+}
+[data-dyfm-key][data-dyfm-state="classified"] > .dyfm-badge::after {
+  content: "\2713";
+}
+
+/* 未分类：红底圆点 */
+[data-dyfm-key][data-dyfm-state="unclassified"] > .dyfm-badge {
+  background: rgba(0, 0, 0, 0.55);
+  border-color: #ff4d4f;
+}
+[data-dyfm-key][data-dyfm-state="unclassified"] > .dyfm-badge::after {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ff4d4f;
+}
+
+/* 可疑（仅封面/标题弱命中）：黄底问号，需人工确认 */
+[data-dyfm-key][data-dyfm-state="suspect"] > .dyfm-badge {
+  background: #d97706;
+  border-color: #fff;
+}
+[data-dyfm-key][data-dyfm-state="suspect"] > .dyfm-badge::after {
+  content: "?";
+  color: #fff;
+}
+
+/* 未收全（完整性闸门未过）：灰蓝感叹号，不下未分类结论 */
+[data-dyfm-key][data-dyfm-state="incomplete"] > .dyfm-badge {
+  background: rgba(0, 0, 0, 0.5);
+  border-color: #60a5fa;
+}
+[data-dyfm-key][data-dyfm-state="incomplete"] > .dyfm-badge::after {
+  content: "!";
+  color: #93c5fd;
+}
+
+/* 尚未比对：灰色问号 */
+[data-dyfm-key][data-dyfm-state="unknown"] > .dyfm-badge {
+  background: rgba(0, 0, 0, 0.45);
+  border-color: #9ca3af;
+}
+[data-dyfm-key][data-dyfm-state="unknown"] > .dyfm-badge::after {
+  content: "?";
+  color: #d1d5db;
+}
+
+/* 已分类的封面整体压暗，一眼区分 */
+[data-dyfm-key][data-dyfm-state="classified"] {
+  opacity: 0.62;
+  filter: saturate(0.7);
+}
+
+/* v2.3.0 疑似已取消收藏：灰色 ×，封面压暗 */
+[data-dyfm-key][data-dyfm-state="gone"] > .dyfm-badge {
+  background: rgba(0, 0, 0, 0.55);
+  border-color: #9ca3af;
+}
+[data-dyfm-key][data-dyfm-state="gone"] > .dyfm-badge::after {
+  content: "×";
+  color: #d1d5db;
+}
+[data-dyfm-key][data-dyfm-state="gone"] {
+  opacity: 0.5;
+  filter: grayscale(0.8);
+}
+
+/* 隐藏过滤 */
+html.dyfm-hide-hit [data-dyfm-key]:not([data-dyfm-state="classified"]) {
+  display: none !important;
+}
+html.dyfm-hide-miss [data-dyfm-key]:not([data-dyfm-state="unclassified"]):not([data-dyfm-state="suspect"]) {
+  display: none !important;
+}
+/* 只看未分类时包含可疑项供人工核对；疑似已取消收藏和未开始比对的卡片均隐藏。 */
+/* 单独筛可疑项 */
+html.dyfm-hide-suspect [data-dyfm-key]:not([data-dyfm-state="suspect"]) {
+  display: none !important;
+}
+html.dyfm-hide-gone [data-dyfm-key]:not([data-dyfm-state="gone"]) {
+  display: none !important;
+}
+/* 单独筛墓碑项 */
+html.dyfm-hide-gone [data-dyfm-key]:not([data-dyfm-state="gone"]) {
+  display: none !important;
+}
+
+/* ============ 悬浮面板 ============ */
+.dyfm-panel {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  width: 282px;
+  z-index: 2147483600;
+  background: #1f1f1f;
+  color: #f2f2f2;
+  border: 1px solid #3a3a3a;
+  border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
+  font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow: hidden;
+  user-select: none;
+}
+
+.dyfm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  background: #2a2a2a;
+  cursor: default;
+}
+.dyfm-title {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+}
+.dyfm-min {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #bbb;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.dyfm-min:hover { background: #3d3d3d; color: #fff; }
+
+.dyfm-body { padding: 10px; }
+.dyfm-panel.dyfm-collapsed .dyfm-body { display: none; }
+
+/* 两个能力按钮 */
+.dyfm-modes {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 9px;
+}
+.dyfm-mode {
+  flex: 1;
+  padding: 8px 2px;
+  border: 1px solid #4a4a4a;
+  border-radius: 6px;
+  background: #333;
+  color: #eaeaea;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+.dyfm-mode:hover { background: #414141; border-color: #6a6a6a; }
+.dyfm-mode-a { border-color: #166534; color: #86efac; }
+.dyfm-mode-b { border-color: #1e40af; color: #93c5fd; }
+.dyfm-mode-a.dyfm-active { background: #16a34a; color: #fff; border-color: #4ade80; }
+.dyfm-mode-b.dyfm-active { background: #2563eb; color: #fff; border-color: #60a5fa; }
+
+.dyfm-progress {
+  display: none;
+  padding: 6px 8px;
+  margin-bottom: 8px;
+  border-radius: 5px;
+  background: #2b3a2b;
+  color: #bbf7d0;
+  font-size: 11px;
+}
+.dyfm-progress b { color: #fff; }
+.dyfm-link { color: #fbbf24; }
+
+/* 数字区 */
+.dyfm-nums {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.dyfm-num {
+  flex: 1;
+  text-align: center;
+  background: #2a2a2a;
+  border-radius: 6px;
+  padding: 5px 1px;
+}
+.dyfm-num b { display: block; font-size: 15px; font-weight: 700; color: #fff; }
+.dyfm-num span { display: block; font-size: 10px; color: #9a9a9a; transform: scale(0.92); }
+.dyfm-num.dyfm-ok b { color: #4ade80; }
+.dyfm-num.dyfm-suspect b { color: #fbbf24; }
+.dyfm-num.dyfm-todo b { color: #f87171; }
+
+.dyfm-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: #3a3a3a;
+  overflow: hidden;
+  margin-bottom: 4px;
+}
+.dyfm-bar > i {
+  display: block;
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #16a34a, #4ade80);
+  transition: width 0.25s ease;
+}
+.dyfm-pct {
+  text-align: right;
+  font-size: 11px;
+  color: #9a9a9a;
+  margin-bottom: 6px;
+}
+
+.dyfm-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+  cursor: pointer;
+  color: #d6d6d6;
+}
+.dyfm-row input {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: #16a34a;
+  cursor: pointer;
+}
+.dyfm-row.dyfm-safe {
+  margin-top: 5px;
+  padding-top: 7px;
+  border-top: 1px dashed #3a3a3a;
+  color: #fbbf24;
+}
+.dyfm-row.dyfm-safe input { accent-color: #f59e0b; }
+
+.dyfm-btns {
+  display: flex;
+  gap: 5px;
+  margin-top: 7px;
+}
+.dyfm-btn {
+  flex: 1;
+  padding: 5px 0;
+  border: 1px solid #4a4a4a;
+  border-radius: 5px;
+  background: #333;
+  color: #e6e6e6;
+  font-size: 11px;
+  cursor: pointer;
+  font-family: inherit;
+  white-space: nowrap;
+}
+.dyfm-btn:hover { background: #444; border-color: #5c5c5c; }
+.dyfm-btn.dyfm-active { background: #2563eb; border-color: #60a5fa; color: #fff; }
+.dyfm-btn.dyfm-stop { color: #fca5a5; }
+.dyfm-btn.dyfm-clear:hover { background: #5a2020; border-color: #8a3030; color: #ffb4b4; }
+
+.dyfm-toast {
+  display: none;
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: #1e3a5f;
+  color: #bfdbfe;
+  font-size: 11px;
+  line-height: 1.4;
+}
+.dyfm-toast-on { display: block; }
+
+.dyfm-diag {
+  margin-top: 8px;
+  font-size: 10px;
+  line-height: 1.5;
+  color: #8a8a8a;
+  text-align: center;
+  max-height: 74px;
+  overflow: auto;
+}
+.dyfm-diag b { color: #c0c0c0; font-weight: 600; }
+.dyfm-warn { color: #fbbf24; }
+.dyfm-ok-txt { color: #4ade80; }
+
+.dyfm-tip {
+  margin-top: 7px;
+  font-size: 10px;
+  line-height: 1.5;
+  color: #808080;
+}
