@@ -1,5 +1,14 @@
 /**
- * api-bridge.js — 注入抖音页面 MAIN world 的请求桥（v2.5.0）
+ * api-bridge.js — 注入抖音页面 MAIN world 的请求桥（v2.6.1）
+ *
+ * v2.6.1：新增请求白名单——只放行 www.douyin.com 四个只读收藏接口的
+ * GET（listcollection 允许 POST），越界一律拒绝并回 bridge-deny-url。
+ *
+ * v2.6.0 借鉴 GreasyFork 606577「抖音喜欢收藏管理器」：
+ *   ① parseBigJson()：≥16 位数字先转字符串再 JSON.parse，防 19 位 aweme_id 精度丢失；
+ *   ② 支持 viaFetch：走页面被抖音 hook 过的 window.fetch（606577 的 @grant none 路线），
+ *      与旧 XHR 重放做 A/B 对照；
+ *   ③ 响应识别 HTML 验证页 / 空响应，回传 verify/empty 标记供上层分级处理。
  *
  * 原理（借鉴 Hannah2227/douyin-favorite-MyLike 的 page-request 设计）：
  * content script（隔离世界）直接 fetch 受 CORS 限制；MAIN world 里的
@@ -16,7 +25,7 @@
 (function () {
   // v2.5.5 版本水印：ready/resp 都带 bv，content 侧汇总所有见过的 bv——
   // 诊断里出现两个以上版本串 = 实锤多个扩展实例共存抢答。
-  var BRIDGE_VERSION = '2.5.9';
+  var BRIDGE_VERSION = '2.6.1';
   if (window.__dyfmBridge) {
     // 已有桥在场：不强占（旧实例的守卫会先 return），但把自己的版本广播出去，
     // 让 content.js 的桥版本汇总能数出页面上到底有几个桥。
@@ -90,12 +99,30 @@
     return out;
   }
 
+  /** v2.6.0：抖音的 aweme_id 是 19 位，JS Number 装不下。直接 JSON.parse
+   *  会把尾数四舍五入，导致 id 指纹与 DOM 收录对不上（表现为「原始有条目、
+   *  解析 0 行」的假空壳）。借 606577 的 parseBigJson：≥15 位整数先加引号。 */
+  function parseBigJson(text) {
+    var safe = String(text).replace(
+      /("(?:aweme_id|collects_id|collects_id_str|sec_user_id|user_id|id|anchor_id)"\s*:\s*)(\d{15,})(?=\s*[,}])/g,
+      '$1"$2"'
+    );
+    return JSON.parse(safe);
+  }
+
   /** 把任意响应体压成可安全克隆的小对象
    *  v2.5.1：兼容列表嵌在 data 下一层的响应变体；拿不到列表时把
-   *  status_code / 顶层字段名 / 错误文案全部带回去，不再哑巴报错。 */
+   *  status_code / 顶层字段名 / 错误文案全部带回去，不再哑巴报错。
+   *  v2.6.0：加 verify/empty 响应分级，供上层区分验证页与风控空壳。 */
   function shrink(text) {
+    var s = String(text == null ? '' : text);
+    var verify = /^\s*<(!doctype|html)/i.test(s);
+    var emptyResp = !s.trim();
+    if (verify || emptyResp) {
+      return { bad: verify ? 'verify' : 'empty-resp', verify: verify, preview: s.slice(0, 220) };
+    }
     var data;
-    try { data = JSON.parse(text); } catch (e) { return { bad: 'json', preview: String(text).slice(0, 220) }; }
+    try { data = parseBigJson(s); } catch (e) { return { bad: 'json', preview: s.slice(0, 220) }; }
     if (!data || typeof data !== 'object') return { bad: 'shape', preview: String(text).slice(0, 220) };
     var hit = null; // [kind, 持有列表的对象, 顶层对象]
     if (Array.isArray(data.aweme_list)) hit = ['aweme', data, data];
@@ -263,6 +290,19 @@
       return;
     }
     if (d.type !== 'req') return;
+    // P2 修复（2026-12-03 审查：桥原本允许任意 URL/方法，只读边界靠自觉）：
+    // 白名单强制——只放行 www.douyin.com 的 collects/list、collects/video/list、
+    // aweme/favorite、aweme/listcollection 四个只读收藏接口 + GET/POST 方法校验。
+    try {
+      var u = String(d.url || '');
+      var okUrl = /^https:\/\/www\.douyin\.com\/aweme\/v1\/web\/(collects\/list|collects\/video\/list|aweme\/favorite|aweme\/listcollection)\/?\?/.test(u);
+      var mth = String(d.method || 'GET').toUpperCase();
+      var okMth = mth === 'GET' || (mth === 'POST' && /aweme\/listcollection/.test(u));
+      if (!okUrl || !okMth) {
+        try { window.postMessage({ __dyfm: 1, type: 'resp', id: d.id, res: { ok: false, err: 'bridge-deny-url', bv: BRIDGE_VERSION } }, '*'); } catch (e2) {}
+        return;
+      }
+    } catch (e) { return; }
     // v2.5.8 关键改动：重放从 fetch 换成 XHR——抖音前端(axios)走的正是 XHR，
     // webmssdk 的签名拦截器挂在 XHR 通道上；此前用 fetch 重放拿不到完整签名，
     // 服务端软失败返回 status_code=0 + 空 collects_list，正是「0 个夹」的真因。
@@ -271,8 +311,34 @@
       if (settled) return;
       settled = true;
       res.bv = BRIDGE_VERSION;   // v2.5.5：应答带桥版本，旧桥抢答时 content 侧可见
+      res.via = d.viaFetch ? 'fetch' : 'xhr';   // v2.6.0：A/B 对照用，标出实际通道
       try { window.postMessage({ __dyfm: 1, type: 'resp', id: d.id, res: res }, '*'); } catch (e) {}
     };
+    // v2.6.0 对照通道：直接调页面被抖音 hook 过的 window.fetch
+    // （606577 的 @grant none 路线），不下 __dyfmReplay 标记。
+    if (d.viaFetch) {
+      var fTimer = setTimeout(function () { finish({ ok: false, err: 'fetch-timeout12s' }); }, 12000);
+      try {
+        var opts = {
+          method: d.method || 'GET',
+          credentials: 'include',
+          cache: 'no-store',
+          headers: Object.assign({ accept: 'application/json, text/plain, */*' }, d.headers || {})
+        };
+        if (d.body) opts.body = d.body;
+        window.fetch(d.url, opts).then(function (r) {
+          return r.text().then(function (t) {
+            clearTimeout(fTimer);
+            var sh = shrink(t);
+            finish({ ok: r.status >= 200 && r.status < 300, status: r.status, data: sh });
+          });
+        }, function (e) {
+          clearTimeout(fTimer);
+          finish({ ok: false, err: 'fetch-error:' + String((e && e.message) || e).slice(0, 80) });
+        });
+      } catch (e) { clearTimeout(fTimer); finish({ ok: false, err: String((e && e.message) || e) }); }
+      return;
+    }
     // 12 秒硬超时：接口黑洞（风控）时快速失败，不拖死整轮扫描
     var timer = setTimeout(function () { try { xo.abort(); } catch (e) {} finish({ ok: false, err: 'timeout12s' }); }, 12000);
     try {

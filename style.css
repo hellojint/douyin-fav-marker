@@ -273,6 +273,13 @@ html.dyfm-hide-gone [data-dyfm-key]:not([data-dyfm-state="gone"]) {
   color: #fbbf24;
 }
 .dyfm-row.dyfm-safe input { accent-color: #f59e0b; }
+/* v2.6.0 API 实验策略 */
+.dyfm-row.dyfm-api-row { color: #9ad0ff; margin-top: 5px; }
+.dyfm-api-strat {
+  flex: 1; min-width: 0; padding: 3px 4px; font-size: 11px;
+  background: #222; color: #e6e6e6; border: 1px solid #4a4a4a; border-radius: 4px;
+}
+.dyfm-btn.dyfm-probe { color: #a5d8ff; }
 
 .dyfm-btns {
   display: flex;

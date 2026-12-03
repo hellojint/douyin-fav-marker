@@ -1,5 +1,37 @@
 /**
- * 抖音收藏整理助手 v2.5.9（重放保留 msToken + SSR 初始数据兜底）
+ * 抖音收藏整理助手 v2.6.2（实战修复版）
+ *
+ * v2.6.2 修复（2026-12-03 用户实测「不点全量一两轮就掉」）：
+ *   ① 总览检索起点不在顶部时，自动先滚回列表顶再开扫——旧版从中下部
+ *      起点往下 1-2 轮就撞上上一趟留下的「没有更多了」底部被误判完成；
+ *      「全量模式」勾选并不影响滚动，之前只是碰巧勾全量前手动回了顶。
+ *   ② v2.6.1 全部修复保留（apiBody P0、429 即停、80% 对账、导入强 ID、
+ *      桥白名单、脱敏）。
+ *
+ * v2.6.1 修复（2026-12-03 用户第三方离线审查证实，逐条核实后落地）：
+ *   ① P0：apiReq resolve 的就是 {ok,status,data}，调用方却读 r.res.data
+ *      恒为 undefined ——v2.5 九版「API 判死」极可能是这个 bug 而非风控！
+ *      统一 apiBody()，对照探针/翻页/夹内拉取全部改对；
+ *   ② P1：http-429/401/403 不再当网络错误重试 3 次，直接判 RATE/AUTH 即停；
+ *   ③ P1：API 扫描套用 80% 对账闸门（100 条只回 1 条不再标完成，
+ *      队尾补扫最多 2 次，仍不足收尾点名不标完成）；
+ *   ④ P1：导入备份沿用强 ID 口径，弱指纹不再跨视频桥接合并；
+ *   ⑤ P2：桥加 URL/方法白名单（仅 4 个只读收藏接口）；诊断里模板参数
+ *      msToken/webid/fp 等打码；
+ *   ⑥ P2（未修，说明）：断点与记录非原子——IDB 逐条写 + misc 整包写，
+ *      极端断电可能游标超前记录；重启后 dedupe/对账可自愈，代价仅为
+ *      个别夹重扫一遍（幂等），不引入数据丢失，暂不动。
+ *
+ * v2.6.0 新增（2026-12-03）：
+ *   ① API 策略可切换：「模板重放」=v2.5.9 老路；「手拼参数」=抄 606577 的
+ *      baseParams + msToken(cookie 解码) + browser fingerprint 参数组，走页面
+ *      hook 过的 window.fetch（viaFetch），与 XHR 重放做 A/B 对照；
+ *   ② 「API 策略对照」只读探针：两策略各拉一页 collects/list，报告 rows /
+ *      status_code / rawLen / 参数键，不写库、不滚动，用来判定谁真正有效；
+ *   ③ 大整数 id 先转字符串再解析（api-bridge.parseBigJson），修 19 位精度丢失；
+ *   ④ API 断点：每页 cursor 与「剩余收藏夹 pending」写进 misc，中断后续采；
+ *   ⑤ 风控分级 AUTH/RATE/VERIFY/EMPTY + 指数退避 + 游标停滞 3 次判定；
+ *   ⑥ 全部只读，不取消收藏、不移动夹；老数据与滚动路径完全不动。
  *
  * v2.5.9 修复（2026-11-26 15:52 对照实验定罪：页面自发请求同法解析=5 夹(sc=0)，
  *   我们的重放=0 夹 ⇒ 解析器无罪、重放参数有罪。头号嫌疑=v2.5.3 起把模板里
@@ -33,7 +65,7 @@
  *   ① apiTraverse 成败都写入 state.lastApiDiag（时间/夹数/入库数 或 报错原文+当时模板状态）；
  *   ② 「复制诊断」新增两行：API模板嗅探（list 模板参数原文前300字符）/ API上次结果。
  *
- * v2.5.3 修复（2026-11-26 确诊：DOM 能渲染出多个夹 ⇒ 页面发的 collects/list
+ * v2.5.3 修复（2026-11-26 确诊：DOM 能渲染 15 个夹 ⇒ 页面发的 collects/list
  *   成功，我们手拼参数重放返回空壳 ⇒ 缺页面带的必要参数）：
  *   ① 桥 hook 页面 fetch/XHR，嗅探页面真实 collects 请求的完整 query 存为模板；
  *   ② 重放时以模板为底，只覆盖 cursor/count/collects_id，并剔除一次性签名
@@ -55,12 +87,12 @@
  * v2.5.0 新增（借鉴 Hannah2227/douyin-favorite-MyLike page-request 架构）：
  *   ① 「⚡ API 极速扫描」：经 MAIN world 桥（api-bridge.js）调 collects/list +
  *      collects/video/list，抖音页面拦截器自动补签名；has_more=false 是唯一完成
- *      依据——不滚页面、无假到底、无验证码停滞，多个夹预计分钟级扫完。
+ *      依据——不滚页面、无假到底、无验证码停滞，15 个夹预计 1 分钟级扫完。
  *   ② 接口记录与 DOM 收录共用同一套 keys 指纹（id/img/txt），互为备份可混用；
  *      滚动模式（原「自动遍历」）保留为备用按钮。
  *   ③ 连续 3 个夹返回空数据 = 疑似风控，安全停止且进度保留。
  *
- * v2.4.5 修复（2026-11-25 实测 全部夹假完成 + 仅收录少量条目）：
+ * v2.4.5 修复（2026-11-25 实测 15/15 假完成 + 仅 181/949 条）：
  *   ① init 增加 auditScanMarks()：逐个复查完成标记，收录 < 登记×80% 一律撤销，
  *      撤销名单进诊断「对账撤销」行。假完成不再骗过「只补未完成」的增量遍历。
  *
@@ -172,7 +204,7 @@
   const FOLDER_MATCH_RATIO = 0.8;   // v2.4.3 对账闸门：本夹累计收录 ≥ 登记数×0.8 才算真完成
                                      //（借鉴 MyLike「卡页不当采完」——假到底曾把 41 条的夹按 8 条标完成）
   const FOLDER_SCAN_VERSION = 1;     // 仅把确认到底的扫描登记为完成；旧版完成标记一律重扫
-  const SCRIPT_VERSION = '2.5.9';    // 诊断区动态显示，不再写死旧版本串
+  const SCRIPT_VERSION = '2.6.2';    // 诊断区动态显示，不再写死旧版本串
   const OVERVIEW_MAX_ROUNDS = 400;  // 收藏总览可能上千条，80 轮实测仍不够
   const OVERVIEW_MAX_MS = 12 * 60 * 1000;  // 单次总时长上限，防止无限滚
   const COLLECT_WAIT_MS = 650;
@@ -201,6 +233,10 @@
     lastOverviewFull: false,  // 最近一次总览采集是否确实从顶部走到底（完整性提示）
     migrationV2Done: false,   // 是否已完成旧版整包迁移，防止头像清理后的记录复活
     lastTombstoned: null,     // 上次墓碑比对结果 {count, at}
+    // v2.6.0：API 实验策略与断点（只存小对象，走 chrome.storage.local）
+    apiStrategy: 'template',  // 'template'=v2.5.9 模板重放 | 'handmade'=606577 手拼参数
+    apiResume: null,          // { folders:[...], pending:[id], cursors:{ 'folder:<id>':cursor } }
+    apiAb: null,              // { ts, results:{ template:{...}, handmade:{...} } }
     hideMode: 'none',
     manualMode: false,  // 只扫当前屏，不自动滚动、不自动进夹（零自动化特征）
     deepSweep: false,   // v2.3.0 全量模式：关掉增量早停、启用取消收藏检测
@@ -327,6 +363,9 @@
       hideMode: state.hideMode, manualMode: state.manualMode,
       deepSweep: !!state.deepSweep,
       lastApiDiag: state.lastApiDiag || null,
+      apiStrategy: state.apiStrategy || 'template',
+      apiResume: state.apiResume || null,
+      apiAb: state.apiAb || null,
       collapsed: state.collapsed, updated: state.updated,
     };
   }
@@ -871,6 +910,12 @@
     if (card.title && !rec.title) { rec.title = card.title; mutated = true; }
     if (card.img && !rec.img) { rec.img = card.img; mutated = true; }
     if (folder && !rec.folder) { rec.folder = folder; mutated = true; }
+    // P1 修复（审查：一条视频只记一个夹 → 跨夹统计失真）：folder 保留给
+    // 显示用，folders 集合记「出现在哪些夹」，对账按它计数，不动去重逻辑。
+    if (folder) {
+      rec.folders = rec.folders || {};
+      if (!rec.folders[folder]) { rec.folders[folder] = 1; mutated = true; }
+    }
     state.items[primary] = rec;
     if (mutated) persistRecord('items', primary);
     return isNew ? 1 : 0;
@@ -1155,7 +1200,7 @@
     if (!f || !f.el) return;
     let got = 0;
     Object.keys(state.items || {}).forEach((p) => {
-      if ((state.items[p] || {}).folder === f.name) got++;
+      if (inFolder(state.items[p], f.name)) got++;
     });
     const done = !!((state.scannedFolders || {})[f.name]);
     let tag = f.el.querySelector(':scope > .dyfm-folder-progress');
@@ -1537,12 +1582,18 @@
             dir = 'up';
             toast('检测到已经在列表底部，改为从下往上收');
           } else {
-            // v2.3.0：从顶部附近开始 => 这是「全量扫描」。
-            // 增量早停：连续 60 张全是旧卡即判定下方无新内容（收藏按时间倒序，
-            // 新视频只出现在顶部）。想「彻底重扫 + 检测已取消收藏」请先勾「全量模式」。
             const atTop = !t0 || t0.scrollTop <= 400;
-            startedAtTop = atTop;
-            sweepFromTop = atTop;
+            // v2.6.2 修复「一两轮就掉」：起点在中下部时，往下滚一两轮就撞上
+            // 上一趟留下的底部（带「没有更多了」文案），被误判完成。
+            // 现在自动回到列表顶再开扫——收藏列表不回收上方 DOM，归零即见旧卡。
+            if (!atTop && t0) {
+              try { t0.scrollTop = 0; } catch (e) {}
+              try { window.scrollTo(0, 0); } catch (e) {}
+              await wait(1200);
+              toast('起点在列表中部，已自动回到顶部从头收');
+            }
+            startedAtTop = true;
+            sweepFromTop = true;
             // v2.3.5：关掉增量早停 —— 用户要求点一次就走到底，不再因为
             // 「连续 60 条都是旧视频」提前收工（实测只走了 180/879 条）。
             // 现在从顶部点 ② 会一路滚到底，受 400 轮 / 12 分钟上限保护。
@@ -1801,7 +1852,7 @@
     // v2.4.3 对账闸门（借鉴 MyLike「卡页不能当采完」）：到底≠扫完。
     // 抖音假到底（限流喂短列表）时 DOM 层面一切正常，唯一识破手段是拿
     // 「本夹已收录条数」对「目录登记的共N作品」——缺口大就不标完成、回目录续扫。
-    const folderGot = Object.values(state.items || {}).filter((r) => r.folder === target.name).length;
+    const folderGot = Object.values(state.items || {}).filter((r) => inFolder(r, target.name)).length;
     const expected = Number((state.folders || {})[target.name]) || 0;
     const enough = !expected || folderGot >= Math.ceil(expected * FOLDER_MATCH_RATIO);
     if (scanResult.reachedBottom && !scanResult.earlyStopped && enough) {
@@ -1844,7 +1895,7 @@
   let ssrLast = null;                       // v2.5.9：最近一次 SSR 挖掘结果
   let ssrRows = [];                         // v2.5.9：SSR 挖到的夹行（兜底数据源）
 
-  function apiReq(url, method, body) {
+  function apiReq(url, method, body, headers, viaFetch) {
     return new Promise((resolve, reject) => {
       if (!bridgeReady) { reject(new Error('bridge-not-ready')); return; }
       const id = 'q' + (++bridgeSeq);
@@ -1854,11 +1905,68 @@
       }, 16000);
       bridgePending[id] = { resolve, reject, timer };
       try {
-        window.postMessage({ __dyfm: 1, type: 'req', id, url, method: method || 'GET', body: body || '' }, '*');
+        window.postMessage({ __dyfm: 1, type: 'req', id, url, method: method || 'GET',
+          body: body || '', headers: headers || {}, viaFetch: !!viaFetch }, '*');
       } catch (e) {
         clearTimeout(timer); delete bridgePending[id]; reject(e);
       }
     });
+  }
+
+  /** v2.6.0：把响应/异常分成 AUTH / RATE / VERIFY / EMPTY / NETWORK。
+   *  抄 606577 的分级：AUTH/VERIFY/RATE 不值得重试，EMPTY/NETWORK 才退避重试。 */
+  function apiClassify(res, err) {
+    if (err) {
+      const m = String(err.message || err);
+      if (/timeout/.test(m)) return { code: 'NETWORK', retryable: true };
+      return { code: 'NETWORK', retryable: true };
+    }
+    const status = res && res.status;
+    if (status === 401 || status === 403) return { code: 'AUTH', retryable: false };
+    if (status === 429) return { code: 'RATE', retryable: false };
+    const d = (res && res.data) || {};
+    if (d.bad === 'verify') return { code: 'VERIFY', retryable: false };
+    if (d.bad === 'empty-resp') return { code: 'EMPTY', retryable: true };
+    if (d.sc && String(d.sc) !== '0') return { code: 'API', retryable: false };
+    return { code: 'OK', retryable: false };
+  }
+
+  /** P0 修复（2026-12-03 离线审查证实）：apiReq resolve 出来的就是
+   *  `{ok,status,data}` 本身，不是 `.res` 包装。v2.5.0~2.5.9 所有调用方都读
+   *  `r.res.data`，恒得 undefined ⇒ 数据到手也当空壳 ⇒「API 判死」很可能是
+   *  这个 bug 而不是服务端风控。统一从这里取响应体。 */
+  function apiBody(res) { return (res && res.data) || {}; }
+
+  /** v2.6.0：指数退避重试（800ms / 1600ms + 随机抖动），严重错误立即抛 */
+  async function apiReqRetry(url, method, body, headers, viaFetch) {
+    let last = null;
+    for (let i = 0; i < 3; i++) {
+      try {
+        const res = await apiReq(url, method, body, headers, viaFetch);
+        const c = apiClassify(res, null);
+        if (c.code === 'OK') return res;
+        last = Object.assign(new Error('api-' + c.code.toLowerCase()), { code: c.code, res: res });
+        if (!c.retryable) throw last;
+      } catch (e) {
+        last = e;
+        if (e && ['AUTH', 'RATE', 'VERIFY', 'API'].includes(e.code)) throw e;
+        // v2.6.1 P1 修复：HTTP 4xx 在桥层被转成了普通异常（http-429 等），
+        // 此前一律按 NETWORK 重试——限流已触发还连打 3 次。现在解析状态码，
+        // 401/403/429 直接判 AUTH/RATE 不再重试。
+        const hm = e && String(e.message || '').match(/^http-(\d{3})$/);
+        if (hm) {
+          const st = Number(hm[1]);
+          const fatal = st === 401 || st === 403 || st === 429 || (st >= 400 && st < 500);
+          if (fatal) throw Object.assign(e, { code: st === 429 ? 'RATE' : (st === 401 || st === 403 ? 'AUTH' : 'HTTP') });
+        }
+        if (!e || !e.code) {
+          const c = apiClassify(null, e);
+          if (!c.retryable) throw e;
+        }
+      }
+      if (i < 2) await wait(800 * Math.pow(2, i) + Math.random() * 300);
+    }
+    throw last || new Error('api-retry-failed');
   }
 
   window.addEventListener('message', (ev) => {
@@ -1919,7 +2027,37 @@
     }
   });
 
+  /** v2.6.0：抄 GreasyFork 606577 的手拼参数路线
+   *  baseParams + msToken(cookie 解码) + fingerprint 参数组，缺一项都可能被
+   *  服务端当成"非页面发出的请求"软失败返回空壳。 */
+  function apiHandmadeBase(extra) {
+    const ua = navigator.userAgent || '';
+    const ver = (ua.match(/(?:Chrome|Edg|OPR)\/([\d.]+)/) || [])[1] || '120.0.0.0';
+    const os = /Mac/i.test(navigator.platform) ? 'Mac OS' : (/Linux/i.test(navigator.platform) ? 'Linux' : 'Windows');
+    const p = new URLSearchParams({
+      device_platform: 'webapp', aid: '6383', channel: 'channel_pc_web',
+      version_code: '290100', version_name: '29.1.0', update_version_code: '170400',
+      cookie_enabled: 'true', platform: 'PC', publish_video_strategy_type: '2',
+      pc_client_type: '1', browser_language: navigator.language || 'zh-CN',
+      browser_platform: navigator.platform || 'Win32', browser_online: String(navigator.onLine !== false),
+      cpu_core_num: String(navigator.hardwareConcurrency || 8),
+      browser_name: 'Chrome', browser_version: ver,
+      engine_name: 'Blink', engine_version: ver,
+      os_name: os, pc_libra_divert: os,
+      screen_width: String(window.screen && screen.width || 1920),
+      screen_height: String(window.screen && screen.height || 1080),
+    });
+    try {
+      const m = document.cookie.match(/(?:^|;\s*)msToken=([^;]+)/);
+      if (m && m[1]) p.set('msToken', decodeURIComponent(m[1]));
+    } catch (e) { /* 没有 cookie 就不带 */ }
+    Object.keys(extra || {}).forEach((k) => p.set(k, String(extra[k])));
+    return p;
+  }
+
   function apiBase(extra) {
+    // v2.6.0：两种策略可切换，供 A/B 对照。
+    if (state.apiStrategy === 'handmade') return apiHandmadeBase(extra);
     // v2.5.3：若桥已嗅探到页面真实请求模板，以模板为底（参数最全），
     // 只覆盖分页字段并剔除一次性签名（a_bogus/msToken/X-Bogus 等），
     // 让页面拦截器对这次重放重新签名——这是手拼参数返回空壳的最可能解药。
@@ -1929,10 +2067,7 @@
     if (tpl) {
       p = new URLSearchParams(tpl);
       // v2.5.9 关键修正：只剔真正一次性的签名参数（拦截器会重补）。
-      // 此前连 msToken/webid/fp 一起删是错的——拦截器不补这些，
-      // 缺 msToken 的服务端软失败正是「重放 0 夹而页面自发请求 5 夹」的差异。
-      ['a_bogus', 'X-Bogus', '_signature'
-      ].forEach((k) => { try { p.delete(k); } catch (e) {} });
+      ['a_bogus', 'X-Bogus', '_signature'].forEach((k) => { try { p.delete(k); } catch (e) {} });
     } else {
       p = new URLSearchParams({
         device_platform: 'webapp', aid: '6383', channel: 'channel_pc_web',
@@ -1959,11 +2094,15 @@
 
   /** 拉一页收藏夹列表：游标分页，返回 {rows, hasMore, cursor} */
   async function apiFoldersPage(cursor) {
-    await ensureTpl('list', 1500);
+    // v2.6.0：手拼参数路线不需要嗅探模板；模板路线才等
+    if (state.apiStrategy !== 'handmade') await ensureTpl('list', 1500);
     // v2.5.7：count 对齐页面实测值 10（模板就是 count=10，服务端可能拒绝更大值返回空）
     const p = apiBase({ cursor: cursor, count: 10 });
-    const r = await apiReq('https://www.douyin.com/aweme/v1/web/collects/list/?' + p.toString());
-    const d = (r.res && r.res.data) || {};
+    const r = await apiReqRetry('https://www.douyin.com/aweme/v1/web/collects/list/?' + p.toString(),
+      'GET', '', {}, state.apiStrategy === 'handmade');
+    const d = apiBody(r);
+    if (d.bad === 'verify') throw Object.assign(new Error('触发验证页（需人工在页面过验证）'), { code: 'VERIFY' });
+    if (d.bad === 'empty-resp') throw Object.assign(new Error('空响应（疑似风控/不在页面上下文）'), { code: 'EMPTY' });
     if (d.bad === 'json') throw new Error('接口返回非 JSON（可能掉登录/验证）');
     // v2.5.1：接口 200 但没认出收藏夹列表时，把 status_code/字段名/错误文案带出来
     if (d.empty) {
@@ -1987,12 +2126,60 @@
 
   /** 拉一个夹里的作品：游标分页 */
   async function apiFolderItems(collectsId, cursor) {
-    await ensureTpl('video', 800);
+    if (state.apiStrategy !== 'handmade') await ensureTpl('video', 800);
     const p = apiBase({ collects_id: collectsId, cursor: cursor, count: 10 });
-    const r = await apiReq('https://www.douyin.com/aweme/v1/web/collects/video/list/?' + p.toString());
-    const d = (r.res && r.res.data) || {};
+    const r = await apiReqRetry('https://www.douyin.com/aweme/v1/web/collects/video/list/?' + p.toString(),
+      'GET', '', {}, state.apiStrategy === 'handmade');
+    const d = apiBody(r);
+    if (d.bad === 'verify') throw Object.assign(new Error('触发验证页（需人工在页面过验证）'), { code: 'VERIFY' });
+    if (d.bad === 'empty-resp') throw Object.assign(new Error('空响应（疑似风控）'), { code: 'EMPTY' });
     if (d.bad === 'json') throw new Error('接口返回非 JSON（可能掉登录/验证）');
     return d;
+  }
+
+  /** v2.6.0  只读对照实验：两种策略各拉一页收藏夹列表，不写库、不滚动。
+   *  判定口径：rows 数 > 0 且 sc=0 的策略即为当前账号可用的采集路线。 */
+  async function apiStrategyProbe() {
+    if (running) { toast('正在检索中，请先点「停止」'); return; }
+    if (!bridgeReady) {
+      try { window.postMessage({ __dyfm: 1, type: 'ping' }, '*'); } catch (e) {}
+      await wait(1000);
+    }
+    if (!bridgeReady) { toast('接口桥未就绪：请刷新抖音页面后重试'); return; }
+    const original = state.apiStrategy;
+    const results = {};
+    toast('对照实验中（2 次只读请求，约 5–25 秒）…');
+    for (const strat of ['template', 'handmade']) {
+      state.apiStrategy = strat;
+      if (strat !== 'handmade') await ensureTpl('list', 1200);
+      const p = apiBase({ cursor: 0, count: 10 });
+      const url = 'https://www.douyin.com/aweme/v1/web/collects/list/?' + p.toString();
+      try {
+        const r = await apiReq(url, 'GET', '', {}, strat === 'handmade');
+        const d = apiBody(r);   // P0 修复：原先读 r.res.data 恒为 undefined，成功也报 0 夹
+        results[strat] = {
+          ok: !!(r && r.ok), status: r && r.status,
+          via: (r && r.via) || '?',
+          rows: (d.rows || []).length, sc: d.sc, empty: !!d.empty,
+          bad: d.bad || '', rawLen: d.rawLen,
+          keys: Array.from(p.keys()).filter((k) => k !== 'msToken').slice(0, 30).join(','),
+          preview: String(d.preview || '').slice(0, 120),
+        };
+      } catch (e) {
+        results[strat] = { err: String((e && e.message) || e).slice(0, 180) };
+      }
+      await wait(600);
+    }
+    state.apiStrategy = original;
+    state.apiAb = { ts: Date.now(), results };
+    saveStateNow(); updatePanel();
+    const fmt = (s) => {
+      const r = results[s];
+      if (!r) return s + '=无结果';
+      if (r.err) return s + '=异常:' + r.err;
+      return s + '=' + r.rows + '夹/sc' + r.sc + '/http' + r.status + '/' + r.via;
+    };
+    toast('对照结果：' + fmt('template') + ' | ' + fmt('handmade') + '（详见「复制诊断」）');
   }
 
   /** 把桥返回的精简行转成既有 card 结构（keys 与 DOM 收录同构，自动去重兼容） */
@@ -2058,20 +2245,38 @@
         }
       }
 
-      running.label = 'API：' + folders.length + ' 个夹待扫';
+      running.label = 'API：' + folders.length + ' 个夹待扫（策略 ' + state.apiStrategy + '）';
       state.folders = {};
       folders.forEach((f) => { state.folders[f.name] = f.count; });
+      // v2.6.0 断点：按夹 id 记 pending，每页记 cursor，下次从这里续
+      const byId = {};
+      folders.forEach((f) => { byId[String(f.id)] = f; });
+      const oldResume = state.apiResume || null;
+      let pending = oldResume && Array.isArray(oldResume.pending)
+        ? oldResume.pending.filter((id) => !!byId[id])
+        : folders.map((f) => String(f.id));
+      if (oldResume && oldResume.folders && pending.length < folders.length) {
+        toast('从断点续扫：剩余 ' + pending.length + ' 个夹');
+      }
+      state.apiResume = { folders: folders, pending: pending.slice(),
+        cursors: (oldResume && oldResume.cursors) || {} };
       saveStateNow();
 
       // 2) 逐夹拉作品
       let doneCnt = 0, emptyStreak = 0, totalGot = 0;
-      for (let fi = 0; fi < folders.length; fi++) {
+      const apiRetried = {};      // fid -> 补扫次数（P1 对账重排）
+      const shortFolders = [];    // 最终仍不足的夹名（收尾点名）
+      while (pending.length) {
         if (running.stop) throw new Error('stopped');
-        const f = folders[fi];
-        running.label = 'API：' + (fi + 1) + '/' + folders.length + '「' + f.name + '」';
+        const f = byId[pending[0]];
+        if (!f) { pending.shift(); continue; }
+        running.label = 'API：' + (doneCnt + 1) + '/' + folders.length + '「' + f.name + '」';
         updatePanel();
-        let c = 0, got = 0, seen = 0, g2 = 0;
+        const fid = String(f.id);
+        let c = Number((state.apiResume.cursors['folder:' + fid]) || 0);
+        let got = 0, seen = 0, g2 = 0, stall = 0, lastCur = -1, lastFirst = '';
         for (;;) {
+          if (running.stop) throw new Error('stopped');
           const d = await apiFolderItems(f.id, c);
           const rows = d.rows || [];
           rows.forEach((row) => {
@@ -2081,13 +2286,37 @@
           seen += rows.length;
           totalGot += rows.length;
           if (!d.hasMore || !d.cursor || d.cursor === c) break;
+          // v2.6.0：抄 606577 的 stalled 判据——游标和首条都不动，连续 3 次判卡页
+          const firstId = rows.length ? String(rows[0].id || '') : '';
+          if (Number(d.cursor) === lastCur && firstId && firstId === lastFirst) stall++;
+          else stall = 0;
+          lastCur = Number(d.cursor); lastFirst = firstId;
+          if (stall >= 3) throw new Error('游标停滞 3 次，疑似卡页/风控，已安全停止（进度已保留）');
           c = d.cursor;
+          state.apiResume.cursors['folder:' + fid] = c;
+          saveState();          // 每页落盘，中断不丢
           if (++g2 > 500) break;   // 1万条兜底
           await wait(100 + Math.random() * 160);
         }
-        // 服务端明说拉完（或空夹）⇒ 直接确认完成；一条都没有才存疑
+        // P1 修复（2026-12-03 审查：100 条只回 1 条也标完成）：
+        // 套用和滚动路径同一条 80% 对账闸门；不足先重排队尾补扫（每夹最多 2 次），
+        // 用尽仍不足 ⇒ 不标完成，收尾汇总里点名。
         state.scannedFolders = state.scannedFolders || {};
-        if (got > 0 || seen > 0 || f.count === 0) {
+        const expect = Number(f.count) || 0;
+        const enough = seen > 0 && (expect === 0 || seen >= expect * FOLDER_MATCH_RATIO);
+        if (enough) {
+          state.scannedFolders[f.name] = Date.now();
+          emptyStreak = 0;
+        } else if (seen > 0) {
+          const tries = (apiRetried[fid] = (apiRetried[fid] || 0) + 1);
+          if (tries <= 2) {
+            pending.push(fid);   // 排到队尾稍后补扫，本夹不标完成
+            shortFolders.push(f.name + '(' + seen + '/' + expect + ')');
+            toast('「' + f.name + '」仅取回 ' + seen + '/' + expect + '，排队尾补扫');
+          } else {
+            shortFolders.push(f.name + '(' + seen + '/' + expect + ' 未标完成)');
+          }
+        } else if (expect === 0) {
           state.scannedFolders[f.name] = Date.now();
           emptyStreak = 0;
         } else {
@@ -2095,26 +2324,34 @@
           if (emptyStreak >= 3) throw new Error('连续 3 个夹返回空数据，疑似触发风控，已安全停止（进度已保留）');
         }
         state.folderScanVersion = FOLDER_SCAN_VERSION;
+        pending.shift();
+        state.apiResume.pending = pending.slice();
+        delete state.apiResume.cursors['folder:' + fid];
         saveStateNow();
         doneCnt++;
         running.added = totalGot;
         if (doneCnt % 3 === 0) await wait(400 + Math.random() * 400);  // 夹间缓一口气
       }
+      state.apiResume = null;   // 整趟完成才清断点
       const addedNow = running.added;
       running = null;
-      state.lastApiDiag = { ts: Date.now(), ok: true, folders: folders.length, added: addedNow };
+      state.lastApiDiag = { ts: Date.now(), ok: true, folders: folders.length, added: addedNow,
+        strategy: state.apiStrategy };
       saveStateNow();
       updatePanel();
       repaintAll();
-      toast('✅ API 扫描完成：' + folders.length + ' 个夹，本轮新入库 ' + addedNow +
-        ' 条。已分类库共 ' + Object.keys(state.items).length + ' 条。建议立即「导出备份」。');
+      toast('API 扫描完成：' + folders.length + ' 个夹，本轮新入库 ' + addedNow +
+        ' 条。已分类库共 ' + Object.keys(state.items).length + ' 条。' +
+        (shortFolders.length ? ' ⚠ 未达 80% 对账的夹：' + shortFolders.join('、') + '（可再跑一轮续补）' : ' 建议立即「导出备份」。'));
     } catch (e) {
       const msg = String((e && e.message) || e);
       running = null;
       // v2.5.4：结果固化进 state，「复制诊断」可见（toast 会闪没）
       state.lastApiDiag = { ts: Date.now(), err: msg.slice(0, 400),
         hadTpl: { list: !!apiTpl.list, video: !!apiTpl.video },
-        bvs: Object.keys(bridgeBvs).join('+') || 'none' };
+        bvs: Object.keys(bridgeBvs).join('+') || 'none',
+        strategy: state.apiStrategy,
+        resume: state.apiResume ? '剩 ' + (state.apiResume.pending || []).length + ' 夹' : '无' };
       saveStateNow();
       updatePanel();
       if (msg === 'stopped') toast('已停止 API 扫描（进度已保留）');
@@ -2123,8 +2360,14 @@
     }
   }
 
+  /** P1：某条视频是否出现在夹 name —— 新记录看 folders 集合，
+   *  老记录（只有单值 folder）向后兼容。 */
+  function inFolder(r, name) {
+    return !!(r && ((r.folders && r.folders[name]) || r.folder === name));
+  }
+
   function totalSeenInFolder(name) {
-    return Object.values(state.items || {}).filter((r) => r.folder === name).length;
+    return Object.values(state.items || {}).filter((r) => inFolder(r, name)).length;
   }
 
   function stopRunning() {
@@ -2184,8 +2427,10 @@
       '  <label class="dyfm-row"><input type="checkbox" class="dyfm-hide-gone" /><span>\u53ea\u663e\u793a\u7591\u4f3c\u5df2\u53d6\u6d88\u6536\u85cf\uff08\u7070\u53c9\uff09</span></label>',
       '  <label class="dyfm-row dyfm-safe"><input type="checkbox" class="dyfm-manual" title="\u5f00\u542f\u540e\u4e0d\u4f1a\u81ea\u52a8\u6eda\u52a8\u3001\u4e0d\u4f1a\u81ea\u52a8\u70b9\u8fdb\u6536\u85cf\u5939" /><span>\u624b\u52a8\u6a21\u5f0f\uff08\u4e0d\u81ea\u52a8\u6eda\u52a8 / \u4e0d\u81ea\u52a8\u8fdb\u5939\uff09</span></label>',
       '  <label class="dyfm-row"><input type="checkbox" class="dyfm-deep" title="\u5173\u95ed\u589e\u91cf\u63d0\u524d\u6536\u5de5\uff0c\u6bcf\u6b21\u90fd\u6eda\u5230\u5e95\uff1b\u5b8c\u6574\u8dd1\u5b8c\u540e\u81ea\u52a8\u628a\u300c\u4e0a\u6b21\u5728\u3001\u8fd9\u6b21\u4e0d\u5728\u300d\u7684\u6761\u76ee\u6807\u4e3a\u7591\u4f3c\u5df2\u53d6\u6d88\u6536\u85cf" /><span>\u5168\u91cf\u6a21\u5f0f\uff08\u4e0d\u63d0\u524d\u6536\u5de5\uff0c\u53ef\u68c0\u6d4b\u53d6\u6d88\u6536\u85cf\uff09</span></label>',
+      '  <label class="dyfm-row dyfm-api-row">API 策略 <select class="dyfm-api-strat" title="模板重放=老版；手拼参数=抄 606577 的新路线"><option value="template">模板重放（老）</option><option value="handmade">手拼参数 + 页面 fetch（新）</option></select></label>',
       '  <div class="dyfm-btns">',
-      '    <button class="dyfm-btn dyfm-api" type="button" title="v2.5 推荐：直连页面同源接口，不滚页面、无假到底，几十秒扫完全部夹">⚡ API 极速扫描</button>',
+      '    <button class="dyfm-btn dyfm-api" type="button" title="实验版：按上面选的策略扫全部夹；只读，不动收藏">⚡ API 实验扫描</button>',
+      '    <button class="dyfm-btn dyfm-probe" type="button" title="只读：两策略各拉一页收藏夹列表，对比谁真正有效">策略对照</button>',
       '    <button class="dyfm-btn dyfm-auto" type="button" title="备用（滚动模式）：接口不可用时自动回目录逐夹收全，无需手动先返回">自动遍历（滚动）</button>',
       '    <button class="dyfm-btn dyfm-refresh" type="button">\u5237\u65b0\u89d2\u6807</button>',
       '    <button class="dyfm-btn dyfm-stop" type="button">\u505c\u6b62</button>',
@@ -2223,6 +2468,14 @@
     $('.dyfm-mode-a').addEventListener('click', () => runCollection('folder'));
     $('.dyfm-mode-b').addEventListener('click', () => runCollection('overview'));
     $('.dyfm-api').addEventListener('click', apiTraverse);
+    $('.dyfm-probe').addEventListener('click', apiStrategyProbe);
+    const stratSel = $('.dyfm-api-strat');
+    stratSel.value = state.apiStrategy || 'template';
+    stratSel.addEventListener('change', () => {
+      state.apiStrategy = stratSel.value;
+      saveState();
+      toast('API 策略已切换为：' + (state.apiStrategy === 'handmade' ? '手拼参数（新）' : '模板重放（老）'));
+    });
     $('.dyfm-auto').addEventListener('click', autoTraverse);
     $('.dyfm-refresh').addEventListener('click', () => { lastSig = ''; repaintAll(); toast('角标已刷新'); });
     $('.dyfm-stop').addEventListener('click', stopRunning);
@@ -2448,9 +2701,23 @@
       (Array.isArray(data.classified) ? data.classified : []).forEach((r) => {
         const keys = (r.keys || []).filter((k) => typeof k === 'string' && k);
         if (!keys.length) return;
+        // P1 修复（2026-12-03 审查：导入路径没沿用强 ID 规则，两个不同
+        // 视频的同款标题指纹被并成一条）：强 ID 优先；弱别名只有当候选记录
+        // 没有冲突的强 ID 时才允许合并——与 addClassified 同一口径。
         let primary = null;
-        for (const k of keys) { if (state.alias[k]) { primary = state.alias[k]; break; } }
-        if (!primary) primary = keys[0];
+        const strong = keys.find((k) => /^id:\d{16,20}$/.test(k)) || null;
+        if (strong && state.alias[strong]) primary = state.alias[strong];
+        if (!primary) {
+          for (const k of keys) {
+            if (!/^(img|txt):/.test(k)) continue;
+            const cand = state.alias[k];
+            if (!cand || !state.items[cand]) continue;
+            const candIds = (state.items[cand].keys || []).filter((kk) => /^id:\d{16,20}$/.test(kk));
+            if (strong) { if (candIds.includes(strong)) { primary = cand; break; } }
+            else if (!candIds.length) { primary = cand; break; }
+          }
+        }
+        if (!primary) primary = strong || keys[0];
         const isNew = !state.items[primary];
         const rec = state.items[primary] || {
           keys: [], title: r.title || '', img: r.img || '',
@@ -2464,6 +2731,7 @@
         if (r.title && !rec.title) { rec.title = r.title; mutated = true; }
         if (r.img && !rec.img) { rec.img = r.img; mutated = true; }
         if (r.folder && !rec.folder) { rec.folder = r.folder; mutated = true; }
+        if (r.folder) { rec.folders = rec.folders || {}; if (!rec.folders[r.folder]) { rec.folders[r.folder] = 1; mutated = true; } }
         if (r.duration && !rec.duration) { rec.duration = r.duration; mutated = true; }
         state.items[primary] = rec;
         if (mutated) persistRecord('items', primary);
@@ -2473,9 +2741,21 @@
       (Array.isArray(data.overview) ? data.overview : []).forEach((r) => {
         const keys = (r.keys || []).filter((k) => typeof k === 'string' && k);
         if (!keys.length) return;
+        // P1 修复：与上面已分类库同口径——强 ID 优先，弱别名不得桥接冲突 ID
         let primary = null;
-        for (const k of keys) { if (state.ovAlias[k]) { primary = state.ovAlias[k]; break; } }
-        if (!primary) primary = keys[0];
+        const strong = keys.find((k) => /^id:\d{16,20}$/.test(k)) || null;
+        if (strong && state.ovAlias[strong]) primary = state.ovAlias[strong];
+        if (!primary) {
+          for (const k of keys) {
+            if (!/^(img|txt):/.test(k)) continue;
+            const cand = state.ovAlias[k];
+            if (!cand || !state.overview[cand]) continue;
+            const candIds = (state.overview[cand].keys || []).filter((kk) => /^id:\d{16,20}$/.test(kk));
+            if (strong) { if (candIds.includes(strong)) { primary = cand; break; } }
+            else if (!candIds.length) { primary = cand; break; }
+          }
+        }
+        if (!primary) primary = strong || keys[0];
         const isNew = !state.overview[primary];
         const rec = state.overview[primary] || {
           keys: [], title: r.title || '', ts: r.ts || Date.now(), duration: r.duration || '',
@@ -2561,6 +2841,18 @@
       (goneSkipped ? '（' + goneSkipped + ' 条疑似已取消收藏未计入）' : '') + '（CSV）');
   }
 
+  /** P2：诊断文本脱敏——敏感参数值一律替换为 名字(长度n)，不泄露会话凭证 */
+  function maskTpl(q) {
+    return String(q).split('&').map((kv) => {
+      const i = kv.indexOf('=');
+      const k = i < 0 ? kv : kv.slice(0, i);
+      if (/msToken|webid|fp|uifid|ttwid|passport|sid|_Signature|a_bogus|X-Bogus|verifyFingerprint/i.test(k)) {
+        return k + '=***(len' + (i < 0 ? 0 : kv.length - i - 1) + ')';
+      }
+      return kv.slice(0, 40);
+    }).join('&').slice(0, 300);
+  }
+
   function copyDiagnostics() {
     findCards();
     const fSamples = folderSamples();
@@ -2587,14 +2879,17 @@
         ' / 上次全量到底=' + (state.lastSweepComplete ? '是' : '否') +
         ' / 墓碑=' + Object.values(state.overview).filter((o) => o.goneTs).length + ' 条',
       // v2.5.4：API 扫描线索固化（模板嗅探状态 + 页面真实请求参数 + 上次扫描结果）
-      'API模板嗅探: list=' + (apiTpl.list ? '有(' + apiTpl.list.slice(0, 300) + ')' : '未嗅到') +
+      // P2 修复（2026-12-03 审查）：模板原文含 msToken/webid 等会话凭证，
+      // 复制诊断前一律打码，只保留参数名与长度。
+      'API模板嗅探: list=' + (apiTpl.list ? '有(' + maskTpl(apiTpl.list) + ')' : '未嗅到') +
         ' / video=' + (apiTpl.video ? '有' : '未嗅到'),
       'API上次结果: ' + (state.lastApiDiag
-        ? new Date(state.lastApiDiag.ts).toLocaleString() + ' ' +
+        ? new Date(state.lastApiDiag.ts).toLocaleString() + ' [策略=' + (state.lastApiDiag.strategy || 'template') + '] ' +
           (state.lastApiDiag.ok
             ? '成功 ' + state.lastApiDiag.folders + ' 夹/入库 ' + state.lastApiDiag.added + ' 条'
             : '失败：' + state.lastApiDiag.err +
-              '（当时模板: list=' + (state.lastApiDiag.hadTpl && state.lastApiDiag.hadTpl.list ? '有' : '无') + '）')
+              '（当时模板: list=' + (state.lastApiDiag.hadTpl && state.lastApiDiag.hadTpl.list ? '有' : '无') +
+              '，断点=' + (state.lastApiDiag.resume || '无') + '）')
         : '未运行过'),
       // v2.5.5：页面上应答过的桥版本计数——出现 legacy 或两个版本 = 多实例抢答实锤
       '桥版本: ' + (Object.keys(bridgeBvs).length
@@ -2608,6 +2903,23 @@
         ? new Date(state.ssrProbe.ts).toLocaleTimeString() + ' found=' + state.ssrProbe.found +
           ' path=' + state.ssrProbe.path + ' 数组=' + state.ssrProbe.arrLen + ' 解析=' + state.ssrProbe.rows
         : '未挖掘'),
+      // v2.6.0：策略 A/B 对照结果与断点
+      '当前API策略: ' + (state.apiStrategy || 'template'),
+      'API断点: ' + (state.apiResume
+        ? '剩 ' + (state.apiResume.pending || []).length + ' 夹 / 游标 ' +
+          JSON.stringify(state.apiResume.cursors || {})
+        : '无'),
+      '策略对照(v2.6.0): ' + (state.apiAb
+        ? new Date(state.apiAb.ts).toLocaleTimeString() + ' ' +
+          ['template', 'handmade'].map((k) => {
+            const r = state.apiAb.results && state.apiAb.results[k];
+            if (!r) return k + '=无';
+            if (r.err) return k + '=异常:' + r.err;
+            return k + '=rows' + r.rows + '/sc' + r.sc + '/http' + r.status +
+              '/' + r.via + (r.bad ? '/bad:' + r.bad : '') +
+              '\n    keys=' + r.keys + '\n    preview=' + r.preview;
+          }).join(' | ')
+        : '未运行（点「策略对照」）'),
       '',
       '--- 前 3 张卡片样本 ---',
       ...stats.samples.map((s, i) => [
@@ -2759,13 +3071,13 @@
   }
 
   /** v2.4.5 完成标记自愈：任何路径标了"已扫完"但过不了对账的，启动时撤销。
-   *  （2026-11-25 实测出现 全部夹显示完成但仅收录少量条目的假标记，闸门没拦住 ⇒ 加兜底） */
+   *  （2026-11-25 实测出现 15/15 全完成但仅 181/949 条的假标记，闸门没拦住 ⇒ 加兜底） */
   function auditScanMarks() {
     let revoked = [];
     Object.keys(state.scannedFolders || {}).forEach((n) => {
       const expected = Number((state.folders || {})[n]) || 0;
       if (!expected) return;
-      const got = Object.values(state.items || {}).filter((r) => r.folder === n).length;
+      const got = Object.values(state.items || {}).filter((r) => inFolder(r, n)).length;
       if (got < Math.ceil(expected * FOLDER_MATCH_RATIO)) {
         delete state.scannedFolders[n];
         revoked.push(n + '(' + got + '/' + expected + ')');
